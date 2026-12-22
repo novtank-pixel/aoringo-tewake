@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VER = 1;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
+const VER = 2;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyGWZPgVbXgS99FsLrFBNIUAAEjuXwLhySjSo-O9SQw9QW5WXpjiG5piVDauiBjV0zwqw/exec';     // 家族の順位表の保存係（Google側）のアドレス
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $ = id => document.getElementById(id);
@@ -546,7 +546,9 @@ function showTitle() {
     name = n; inp.blur(); ensurePlayer(n, charId); me = P(n); if (Object.keys(me.st).length) submit(); showMap();
   };
   inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) go(); });
-  t.replaceChildren(h, el('p', '3人で手分けして、夜の遊園地に明かりをともそう'), chars, lab, again, row(btn('ランキング', 'sub', showRank), btn('あそぶ', 'main', go), el('span', 'ver.' + VER, 'ver')));
+  const sister = el('a', null, 'sister'); sister.href = 'https://novtank-pixel.github.io/aoringo-hitofude/';   // 姉妹作への入口
+  sister.append(el('b', 'ひとふでナイト'), ' でも遊ぶ ›');
+  t.replaceChildren(h, el('p', '3人で手分けして、夜の遊園地に明かりをともそう'), chars, lab, again, row(btn('ランキング', 'sub', showRank), btn('あそぶ', 'main', go), el('span', 'ver.' + VER, 'ver')), sister);
   show('title');
 }
 function showMap() {
