@@ -2,13 +2,13 @@
 (() => {
 'use strict';
 
-const VER = 4;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
+const VER = 5;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyGWZPgVbXgS99FsLrFBNIUAAEjuXwLhySjSo-O9SQw9QW5WXpjiG5piVDauiBjV0zwqw/exec';     // 家族の順位表の保存係（Google側）のアドレス
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $ = id => document.getElementById(id);
 const cv = $('cv'), gctx = cv.getContext('2d');
 let ctx = gctx;
-const TAU = Math.PI * 2;
+const TAU = Math.PI * 2, FX = window.AOFX, BGM = window.AOBGM;
 
 // path=道の色 dark=道の上の印の色。並びは面のデータの 0・1・2 と同じ
 const CHARS = [
@@ -23,8 +23,12 @@ const AREAS = [
   { name: 'ジェットコースター', tip: '矢印のマスからは、矢印の向きにしか出られません。' },
   { name: 'パレード通り', tip: 'ちょうちんの数字は、その子がちょうど塗るマスの数です（両はしも数えます）。' },
   { name: '花火の丘', tip: '柵・りんご・矢印・数字が全部出ます。' },
+  { name: '海の底の都', tip: 'あわに入ると、同じ文字のあわから出ます。どの子が使ってもかまいません。' },
+  { name: '影の大王の城', tip: '光の橋は、たてに1回、横に1回、まっすぐ渡ります。同じ子でも、別の子どうしでも渡れます。' },
 ];
 const OPEN_AT = 6;      // 前のエリアをこの数だけ解くと次が開く
+const OPEN_ALL = { 6: 24, 7: 36 };   // 新しい2つのエリアは、全部でこの数だけ解いても開く
+const SKY = ['rose', 'green', 'gold', 'blue', 'violet', 'night', 'sea', 'king'];   // エリアごとの空の色
 const COLORS = ['#ff8fb1', '#ffe27a', '#9be15d', '#8fd3ff'];
 
 // ---------- 控え（スマホの中） ----------
@@ -54,7 +58,7 @@ const charOf = id => CHARS.find(c => c.id === id) || CHARS[0];
 const key = (a, i) => (a + 1) + '-' + (i + 1);
 const cleared = a => STAGES[a].filter((_, i) => me.st[key(a, i)]).length;
 const starsIn = a => STAGES[a].reduce((s, _, i) => s + ((me.st[key(a, i)] || {}).s || 0), 0);
-const isOpen = a => a === 0 || cleared(a) > 0 || cleared(a - 1) >= OPEN_AT;
+const isOpen = a => a === 0 || cleared(a) > 0 || cleared(a - 1) >= OPEN_AT || (OPEN_ALL[a] && Object.keys(me.st).length >= OPEN_ALL[a]);
 function totals() {
   let stars = 0, clears = 0, time = 0;
   for (const r of Object.values(me.st)) { stars += r.s; clears++; time += r.t; }
@@ -62,9 +66,18 @@ function totals() {
 }
 const mmss = ms => { const t = Math.floor(ms / 1000); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 
-// ---------- 音（効果音だけ） ----------
+// ---------- 音 ----------
+// 音の段階：0＝BGMと効果音 / 1＝効果音だけ / 2＝音なし。はじめの画面のBGMボタンと、地図・遊ぶ画面の♪ボタンで変える
 let ac = null;
+const TUNES = ['garden', 'walk', 'think', 'walk', 'garden', 'think', 'deep', 'castle'], SOUND = [['♪', 'BGMと効果音'], ['🔔', '効果音だけ'], ['×', '音なし']];   // TUNES=エリアごとの曲
+const soundMode = () => save.mute ? 2 : save.bgm === false ? 1 : 0;
+function setSound(m) { save.mute = m === 2; save.bgm = m === 0; persist(); initAudio(); muteLabels(); BGM.on(m === 0); }
 function initAudio() {
+  if (save.mute) { try { if (ac && ac.state === 'running') ac.suspend(); } catch (e) { /* そのまま */ } return; }   // 音なしの時は音の機能ごと休ませる
+  openAudio(); BGM.on(soundMode() === 0); BGM.start(ac);
+}
+for (const t of ['pointerup', 'click', 'keydown']) document.addEventListener(t, () => { if (!ac || ac.state !== 'running') initAudio(); });   // スマホは、一度さわるまで音を出せない決まり
+function openAudio() {
   try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume(); } catch (e) { ac = null; }
 }
 let hitBuf = null;   // 当たる瞬間の「カッ」のもと（ざらっとした音）
@@ -78,8 +91,21 @@ function hit(r, v = 1, delay = 0) {   // 木を置いたような乾いた音「
     for (const [f0, f1, dur, vol] of [[720, 610, 0.06, 0.13], [1730, 1600, 0.025, 0.03]]) { const o = ac.createOscillator(); o.frequency.setValueAtTime(f0 * r, t); o.frequency.exponentialRampToValueAtTime(f1 * r, t + dur); out(o, vol, dur); o.start(t); o.stop(t + dur + 0.02); }
   } catch (e) { /* 音が出せなくても遊べる */ }
 }
+function tone(f, dur, vol, delay = 0, type = 'sine', to = f) {
+  if (!ac || save.mute) return;
+  try {
+    const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0005, t + dur); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+  } catch (e) { /* 音が出せなくても遊べる */ }
+}
+const buzz = p => { if (!save.mute && navigator.vibrate) try { navigator.vibrate(p); } catch (e) { /* ふるえない機種 */ } };
+const UP = [1, 1.122, 1.26, 1.498, 1.682, 2];   // 続けてなぞるほど、音が上がっていく
+let lastBoom = 0;
 const sfx = {
-  step: n => hit([1, 1.04, 0.97, 1.06, 0.95][n % 5]),
+  step: (n, chain = 1) => hit([1, 1.02, 0.99, 1.03, 0.98][n % 5] * UP[Math.min(5, Math.floor(chain / 4))]),
+  bell: () => { [[1, 0.16, 1.5], [2.01, 0.07, 1], [2.99, 0.045, 0.7], [4.2, 0.025, 0.4]].forEach(([m, v, d]) => tone(392 * m, d, v)); hit(0.6, 0.8, 0.1); hit(0.55, 0.8, 0.16); },
+  boom: () => { const n = performance.now(); if (n - lastBoom < 90) return; lastBoom = n; tone(105, 0.34, 0.2, 0, 'sine', 42); for (let i = 0; i < 4; i++) hit(2 + Math.random() * 1.2, 0.16, 0.1 + i * 0.05 + Math.random() * 0.03); },
+  kira: () => [1568, 1976, 2349, 3136].forEach((f, i) => tone(f, 0.35, 0.035, i * 0.06)),
   back: () => hit(0.78, 0.6),
   bump: () => { hit(0.5, 0.9); hit(0.47, 0.6, 0.06); },
   warp: () => [1, 1.2, 1.45, 1.7].forEach((r, i) => hit(r, 0.8, i * 0.045)),
@@ -87,10 +113,12 @@ const sfx = {
   hint: () => { hit(1.5, 0.8); hit(1.5, 0.8, 0.12); },
   win: () => [[1, 0], [1, 0.12], [1.25, 0.24], [1.5, 0.36], [1.5, 0.42], [2, 0.54]].forEach(([r, d]) => hit(r, 1.1, d)),
 };
-function muteLabels() { document.querySelectorAll('.mute').forEach(b => { b.textContent = '♪'; b.classList.toggle('off', !!save.mute); b.setAttribute('aria-label', save.mute ? '音を出す' : '音を消す'); }); }
+function muteLabels() { document.querySelectorAll('.mute').forEach(b => { const m = soundMode(); b.textContent = SOUND[m][0]; b.setAttribute('aria-label', '音：' + SOUND[m][1] + '（押すと切り替え）'); });
+  document.querySelectorAll('.bgm').forEach(b => { const on = soundMode() === 0; b.textContent = '♪ BGM ' + (on ? 'オン' : 'オフ'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+}
 document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('.mute'); if (!b) return;
-  save.mute = !save.mute; persist(); initAudio(); muteLabels();
+  setSound((soundMode() + 1) % 3); if (screen === 'play') toast(SOUND[soundMode()][1]);
 });
 
 // ---------- 部品 ----------
@@ -107,7 +135,7 @@ let modalKind = '';
 function openModal(kind, ...nodes) { modalKind = kind; $('box').replaceChildren(...nodes); $('box').scrollTop = 0; $('modal').classList.add('on'); }
 function closeModal() { modalKind = ''; $('modal').classList.remove('on'); }
 let screen = '';
-function show(id) { screen = id; for (const s of ['title', 'map', 'play']) $(s).classList.toggle('on', s === id); closeModal(); resize(); muteLabels(); }
+function show(id) { if (id !== 'play') FX.clear(); screen = id; BGM.set(id === 'play' ? TUNES[A] : 'trio'); BGM.drums(0); for (const s of ['title', 'map', 'play']) $(s).classList.toggle('on', s === id); closeModal(); resize(); muteLabels(); }
 
 // ---------- 絵 ----------
 const circ = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); };
@@ -161,11 +189,14 @@ function bulbSpots(a, t) {
   else if (a === 2) for (let i = 0; i < 12; i++) o.push([16 + i * 8, 36 + (i % 2) * 3]);
   else if (a === 3) for (let i = 0; i < 12; i++) { const x = 6 + i * 9.8; o.push([x, railY(x) - 3]); }
   else if (a === 4) for (let i = 0; i < 12; i++) { const u = (i % 6 + 0.5) / 6; o.push([(i < 6 ? 6 : 60) + u * 54, 22 + Math.sin(u * Math.PI) * 11]); }
+  else if (a >= 6) return FX.spots(NEWRIDE[a], t);
   else o.push([20, 22], [34, 11], [47, 25], [60, 12], [74, 24], [87, 11], [101, 21], [27, 36], [41, 39], [79, 39], [93, 36], [60, 32]);
   return o;
 }
 const railY = x => 42 - 20 * Math.cos(x / 120 * TAU * 1.5) * (1 - x / 240);
+const NEWRIDE = { 6: 'sea', 7: 'king' };
 function drawRide(a, lit, t, ground = true) {
+  if (a >= 6) { FX.scene(NEWRIDE[a], ctx, lit.size, t, ground); bulbs(a, lit, t); return; }
   const full = lit.size >= 12, dark = full ? '#4a46b0' : '#2f3080', mid = full ? '#6a62d8' : '#3d3f98';
   if (ground) { ctx.fillStyle = full ? '#2a2670' : '#1d2058'; ctx.fillRect(0, 72, 120, 8); }
   ctx.fillStyle = dark; ctx.strokeStyle = dark; ctx.lineWidth = 3;
@@ -199,6 +230,9 @@ function drawRide(a, lit, t, ground = true) {
     [44, 60, 76].forEach((x, k) => { ctx.globalAlpha = full ? 1 : 0.5; ctx.save(); ctx.translate(x, 60); ctx.scale(0.8, 0.8); drawChar(CHARS[k], 0); ctx.restore(); ctx.globalAlpha = 1; });
     bulbSpots(5, t).forEach(([x, y], i) => { if (!lit.has(i)) return; ctx.strokeStyle = COLORS[i % 4]; ctx.lineWidth = 0.9; for (let k = 0; k < 8; k++) { const u = k / 8 * TAU; ctx.beginPath(); ctx.moveTo(x + Math.cos(u) * 3.5, y + Math.sin(u) * 3.5); ctx.lineTo(x + Math.cos(u) * 7.5, y + Math.sin(u) * 7.5); ctx.stroke(); } });
   }
+  bulbs(a, lit, t);
+}
+function bulbs(a, lit, t) {
   bulbSpots(a, t).forEach(([x, y], i) => {
     if (lit.has(i)) {
       const c = COLORS[i % 4];
@@ -211,15 +245,18 @@ const litSet = a => new Set(STAGES[a].map((_, i) => i).filter(i => me && me.st[k
 
 // ---------- 背景 ----------
 let W = 0, H = 0, clock = 0, headTop = 0;   // headTop=題名の上の端
-const calm = window.matchMedia && matchMedia('(prefers-reduced-motion:reduce)').matches;
+const calm = FX.calm;
 const stars = Array.from({ length: 70 }, (_, i) => ({ x: Math.abs(Math.sin(i * 127.1 + 3) * 43758.5) % 1, y: Math.abs(Math.sin(i * 311.7 + 1) * 24634.6) % 1 * 0.8, r: 0.7 + (i % 3) * 0.5, p: i * 1.7, s: 0.8 + (i % 5) * 0.4 }));
 function drawBG() {
-  const gr = ctx.createLinearGradient(0, 0, 0, H);
-  gr.addColorStop(0, '#0b1026'); gr.addColorStop(0.65, '#1f1b57'); gr.addColorStop(1, '#4a2a72');
-  ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
+  FX.sky(ctx, W, H, screen === 'play' ? SKY[A] : 'night');
   ctx.fillStyle = '#fff';
   for (const s of stars) { ctx.globalAlpha = 0.25 + 0.5 * (0.5 + 0.5 * Math.sin((calm ? 0 : clock) * s.s + s.p)); circ(s.x * W, s.y * H, s.r); }
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = 1; FX.drawBack(ctx, W, H);
+  if (screen === 'play' && g) {   // 盤の後ろの乗り物：塗るほど明かりがともっていく
+    const box = $('tools').getBoundingClientRect(), wide = W > H, base = wide ? H : box.top, k = wide ? Math.min(W * 0.6 / 120, H * 0.8 / 80) : Math.min(W * 1.04 / 120, H * 0.42 / 80), n = g.done ? 12 : Math.floor(g.own.size / g.total * 12), hop = g.done && !calm ? Math.abs(Math.sin(clock * 6)) * 5 : 0;
+    ctx.save(); ctx.globalAlpha = 1; ctx.translate((wide ? W * 0.42 : W / 2) - 60 * k, base - 72 * k - hop); ctx.scale(k, k); drawRide(A, new Set(Array.from({ length: n }, (_, i) => i)), calm ? 0 : clock, false); ctx.restore();
+    ctx.globalAlpha = g.done ? 0.1 : 0.42; FX.sky(ctx, W, H, SKY[A]); ctx.globalAlpha = 1;   // 盤より前に出ないように、空の色をうすく重ねる
+  }
   if (screen !== 'title') return;
   ctx.fillStyle = '#fff6c9'; circ(W * 0.84, H * 0.1, 17);
   const y = Math.max(H * 0.04, 14), s = Math.min(W / 132, (headTop - y - 6) / 72), all = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
@@ -239,8 +276,10 @@ function openStage(a, i) {
   st.o.forEach(([c, w]) => { apple[c] = w; });
   st.g.forEach((c, w) => { goal[c] = w; });
   st.f.forEach(([p, q]) => { fence.add(p + '-' + q); fence.add(q + '-' + p); });
-  g = { paths: st.s.map(c => [c]), own: new Map(st.s.map((c, w) => [c, w])), k: 0, hist: [], arrow, apple, goal, fence, total: st.cells.split('.').length - 1, ms: ses.ms, hint: ses.hint, tip: null,
-    done: false, armed: false, pid: null, px: 0, py: 0, glow: new Map(), shake: 0, lastTick: performance.now(), parts: [], nextOK: 0, shown: '' };
+  N = st.w * st.h; br = st.b || []; const mate = {}; (st.c || []).forEach(([p, q], j) => { mate[p] = { to: q, j }; mate[q] = { to: p, j }; });
+  g = { mate, born: clock, chain: 0, lastAdv: -9, wait: false, paths: st.s.map(c => [c]), own: new Map(st.s.map((c, w) => [c, w])), k: 0, hist: [], arrow, apple, goal, fence, total: st.sol.flat().length, ms: ses.ms, hint: ses.hint, tip: null,
+    done: false, armed: false, pid: null, px: 0, py: 0, glow: new Map(), shake: 0, lastTick: performance.now(), nextOK: 0, shown: '' };
+  FX.clear();
   me.last = [a, i]; persist();
   $('pname').textContent = AREAS[a].name + ' ' + (i + 1);
   $('info').replaceChildren(AREAS[a].tip, el('br'), el('b', '★★★'), ' ヒントなしで ' + mmss(st.t * 1000) + ' 以内');
@@ -251,7 +290,13 @@ function saveSession() {
   if (!g || g.done || !me) return;
   me.ses[key(A, I)] = { ms: Math.round(g.ms), hint: g.hint }; persist();
 }
+// 光の橋は「たてに渡る場所」（番号はマスと同じ）と「横に渡る場所」（番号は N+何番目の橋か）の2つに分けて控える
+let N = 0, br = [];
+const cell = c => c < N ? c : br[c - N];
+const placeAt = (c, d) => { const i = br.indexOf(c); return i >= 0 && d % 2 ? N + i : c; };
+const placesOf = c => br.includes(c) ? [c, N + br.indexOf(c)] : [c];
 const head = k => g.paths[k][g.paths[k].length - 1];
+const backLen = k => { const p = g.paths[k], l = p.length; return l > 2 && g.mate[p[l - 1]] && p[l - 2] === g.mate[p[l - 1]].to ? l - 2 : l - 1; };   // 1手戻した時の長さ（あわは2マスまとめて）
 const home = k => head(k) === st.g[k];               // 自分のちょうちんに着いた
 const isCell = c => c >= 0 && st.cells[c] === '.';
 function dirTo(a, b) {
@@ -261,18 +306,21 @@ function dirTo(a, b) {
 }
 // k の子が、今いるマスから隣の b へ進めるか。進めない時は理由を返す（'' なら進める）
 function why(k, b, from = head(k), len = g.paths[k].length) {
-  const d = dirTo(from, b), n = st.n[k];
+  const at = cell(from), d = dirTo(at, b), n = st.n[k];
   if (d < 0 || !isCell(b) || from === st.g[k]) return 'far';
-  if (g.own.has(b)) return g.own.get(b) === k ? 'mine' : 'used';
-  if (g.fence.has(from + '-' + b)) return 'fence';
+  if (br.includes(at) && (d % 2 === 1) !== (from >= N)) return 'bridge';
+  const to = placeAt(b, d);
+  if (g.own.has(to)) return g.own.get(to) === k ? 'mine' : 'used';
+  if (g.fence.has(at + '-' + b)) return 'fence';
   if (g.arrow[from] !== undefined && g.arrow[from] !== d) return 'arrow';
   if (g.goal[b] !== undefined && g.goal[b] !== k) return 'goal';
   if (g.apple[b] !== undefined && g.apple[b] !== k) return 'apple';
   if (n && b === st.g[k] && len + 1 < n) return 'short';
-  if (n && b !== st.g[k] && len + 1 >= n) return 'long';
+  if (n && b !== st.g[k] && len + (g.mate[b] ? 2 : 1) >= n) return 'long';
   return '';
 }
 const SAY = {
+  bridge: () => '橋の上では曲がれません。まっすぐ渡ります',
   used: () => 'ほかの子の道は通れません', fence: () => '柵は通れません', arrow: () => '矢印の向きにしか出られません',
   goal: (k, b) => CHARS[g.goal[b]].name + 'のちょうちんです', apple: (k, b) => CHARS[g.apple[b]].name + 'だけが通れるりんごです',
   short: k => CHARS[k].name + 'は、あと ' + (st.n[k] - g.paths[k].length - 1) + ' マス塗ってから', long: k => CHARS[k].name + 'は、ちょうど ' + st.n[k] + ' マスです',
@@ -280,46 +328,76 @@ const SAY = {
 function refuse(r, k, b) {
   if (!SAY[r]) return;
   const now = performance.now(); if (now < g.nextOK) return; g.nextOK = now + 700;
-  g.shake = 1; sfx.bump(); toast(SAY[r](k, b));
+  g.shake = 1; g.chain = 0; sfx.bump(); buzz(25); FX.spark(PX(head(k)), PY(head(k)), '#fff', 6, 80); toast(SAY[r](k, b));
 }
 // 1手ごとの控え（「もどす」で1つずつさかのぼる）
 const snap = () => JSON.stringify(g.paths);
 function remember() { g.hist.push(snap()); if (g.hist.length > 500) g.hist.shift(); }
 function restore(s) { g.paths = JSON.parse(s); g.own = new Map(); g.paths.forEach((p, k) => p.forEach(c => g.own.set(c, k))); }
-function advance(k, b) {
-  remember(); g.paths[k].push(b); g.own.set(b, k); g.glow.set(b, clock);
+function advance(k, c) {   // あわに入って飛んだら true
+  const from = head(k), b = placeAt(c, dirTo(cell(from), c));
+  g.chain = clock - g.lastAdv < 0.9 ? g.chain + 1 : 1; g.lastAdv = clock;
+  remember(); g.paths[k].push(b); g.own.set(b, k); g.glow.set(b, clock); trail(from, b, k);
+  if (g.mate[b]) {
+    const q = g.mate[b].to; g.paths[k].push(q); g.own.set(q, k); g.glow.set(q, clock); g.armed = false; g.wait = true;
+    FX.ring(PX(b), PY(b), cs * 1.1, '#bff4ff', 5); FX.ring(PX(q), PY(q), cs * 1.5, '#bff4ff', 5, 0.6); FX.spark(PX(q), PY(q), '#bff4ff', 18, 160); sfx.warp(); buzz(20); cheer(q); return true;
+  }
   if (home(k)) {
     if ([0, 1, 2].every(home)) {
       if (g.own.size === g.total) { win(); return; }
       toast('まだ暗いマスが ' + (g.total - g.own.size) + ' つあります');
     }
-    sfx.num();
-  } else sfx.step(g.own.size);
+    sfx.num(); buzz(25); FX.word('とうちゃく！', PX(b), PY(b) - cs * 0.8, Math.min(cs * 0.5, 30), CHARS[k].path); FX.ring(PX(b), PY(b), cs * 1.6, CHARS[k].path, 6, 0.6); FX.spark(PX(b), PY(b), CHARS[k].path, 20, 170, 3);
+  } else { sfx.step(g.own.size, g.chain); cheer(b); }
 }
 function cut(k, n) { g.paths[k].splice(n).forEach(c => g.own.delete(c)); }
 function stepBack(k) {
-  const before = snap(); cut(k, g.paths[k].length - 1);
+  g.chain = 0; const before = snap(); cut(k, backLen(k));
   if (g.hist[g.hist.length - 1] === snap()) g.hist.pop(); else g.hist.push(before);
   sfx.back(); toast('');
 }
 function jumpBack(k, n) {   // 途中まで一気に戻す（「もどす」で取り消せる）
-  if (g.paths[k].length <= n) return;
+  const p = g.paths[k]; if (n > 0 && n < p.length && g.mate[p[n - 1]] && p[n] === g.mate[p[n - 1]].to) n++;   // あわの2マスは必ず組で残す
+  if (p.length <= n) return;
   remember(); cut(k, n); sfx.back(); toast('');
 }
 function undo() { if (g && !g.done && g.hist.length) { restore(g.hist.pop()); sfx.back(); toast(''); } }
 // k の子を c へ進める。まっすぐ先なら、間のマスもまとめて進む。進めたら true
 function goTo(k, c, reach, quiet) {
-  const h = head(k), w = st.w, dx = c % w - h % w, dy = Math.floor(c / w) - Math.floor(h / w);
+  const h = cell(head(k)), w = st.w, dx = c % w - h % w, dy = Math.floor(c / w) - Math.floor(h / w);
   if ((dx && dy) || (!dx && !dy)) return false;
   const n = Math.abs(dx + dy); if (n > reach) return false;
   const u = Math.sign(dx) + Math.sign(dy) * w, len = g.paths[k].length;
-  for (let i = 1; i <= n; i++) { const r = why(k, h + u * i, h + u * (i - 1), len + i - 1); if (r) { if (n === 1 && !quiet) refuse(r, k, c); return false; } }
-  for (let i = 1; i <= n && !g.done; i++) advance(k, h + u * i);
+  for (let i = 1, a = head(k); i <= n; i++) { const t = h + u * i, r = why(k, t, a, len + i - 1); if (r || (g.mate[t] && i < n)) { if (n === 1 && !quiet) refuse(r, k, c); return false; } a = placeAt(t, dx ? 1 : 0); }
+  for (let i = 1; i <= n && !g.done; i++) if (advance(k, h + u * i)) break;
   return true;
 }
 
 const board = $('board');
 let bx = 0, by = 0, cs = 40;   // 盤面の左上とマスの大きさ
+const PX = c => bx + (cell(c) % st.w + 0.5) * cs, PY = c => by + (Math.floor(cell(c) / st.w) + 0.5) * cs;
+// 盤の出だし：スタートから波のようにマスが広がって現れる
+function popIn(c) {
+  if (calm) return 1; const s0 = st.s, d = Math.min(...s0.map(q => Math.hypot(c % st.w - q % st.w, Math.floor(c / st.w) - Math.floor(q / st.w)))), k = (clock - g.born - d * 0.045) / 0.28;
+  return k <= 0 ? 0 : k >= 1 ? 1 : 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
+}
+// 1マス進むごとの火花と波紋
+function trail(from, to, k) { const x = PX(to), y = PY(to), col = CHARS[k].path; FX.ring(x, y, cs * (0.62 + Math.min(g.chain, 24) * 0.02), col, 3, 0.36); FX.spark(x, y, col, 4 + Math.min(6, g.chain >> 2), 90 + Math.min(g.chain, 30) * 3); }
+const CHEER = { 8: 'いいね！', 16: 'のってる！', 24: 'すごい！', 32: 'とまらない！', 44: 'かみわざ！' };
+function cheer(b) {   // 止まらずになぞり続けると、文字が飛び出す
+  const w = CHEER[g.chain]; if (!w) return;
+  FX.word(w, PX(b), PY(b) - cs * 0.9, Math.min(W * 0.085, 44), FX.COLORS[(g.chain >> 3) % 6]); FX.spark(PX(b), PY(b), '#ffe27a', 18, 210, 3.2); FX.ring(PX(b), PY(b), cs * 2, '#fff', 5, 0.55); sfx.kira(); buzz(15);
+}
+// 線の上を流れる電気
+function current(p, jump) {
+  if (calm || p.length < 3) return; const n = 1 + Math.floor(p.length / 12);
+  for (let i = 0; i < n; i++) { const u = (clock * (g.done ? 16 : 7) + i * p.length / n) % (p.length - 1), a = Math.floor(u), f = u - a; if (jump(a + 1)) continue; const x = PX(p[a]) + (PX(p[a + 1]) - PX(p[a])) * f, y = PY(p[a]) + (PY(p[a + 1]) - PY(p[a])) * f; ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.35; circ(x, y, cs * 0.17); ctx.globalAlpha = 1; circ(x, y, cs * 0.08); }
+}
+// 点灯した時の見せ場。返すのは、結果の窓を出すまでの秒
+function celebrate(pts, cols, before) {
+  const grand = cleared(A) === 12 && before < 12; buzz(grand ? [40, 60, 40, 60, 40, 60, 160] : [30, 50, 80]); sfx.kira();
+  return FX.finale({ W, H, pts, cols, cx: bx + st.w * cs / 2, cy: by + st.h * cs / 2, grand, title: grand ? '全点灯！' : '点灯！', sub: grand ? AREAS[A].name + 'に明かりがもどった！' : '', bang: sfx.boom });
+}
 function resize() {
   W = innerWidth; H = innerHeight;
   const dpr = Math.min(devicePixelRatio || 1, 3), w = Math.round(W * dpr), h = Math.round(H * dpr);
@@ -342,23 +420,27 @@ function cellAt(x, y, margin) {
   const c = cy * st.w + cx; return isCell(c) ? c : -1;
 }
 function dragCell(c) {
-  if (c < 0 || g.done || !g.armed) return;
-  const p = g.paths[g.k];
-  if (c === head(g.k)) return;
-  if (p.length > 1 && c === p[p.length - 2]) { stepBack(g.k); return; }
-  if (g.own.get(c) === g.k) return;
+  if (c < 0 || g.done) return;
+  const p = g.paths[g.k], at = cell(head(g.k));
+  if (!g.armed) { if (g.wait && c === at) { g.armed = true; g.wait = false; } return; }   // あわで飛んだ後は、飛んだ先に指が来たら続けられる
+  if (c === at) return;
+  if (p.length > 1 && c === cell(p[backLen(g.k) - 1])) { stepBack(g.k); return; }
+  if (placesOf(c).every(x => g.own.get(x) === g.k)) return;
   goTo(g.k, c, 2);
 }
 board.addEventListener('pointerdown', e => {
   if (!g || g.done || g.pid !== null || modalKind) return;
   e.preventDefault(); initAudio();
-  g.pid = e.pointerId; g.px = e.clientX; g.py = e.clientY; g.armed = false;
+  g.pid = e.pointerId; g.px = e.clientX; g.py = e.clientY; g.armed = g.wait = false;
   try { board.setPointerCapture(e.pointerId); } catch (err) { /* 取れなくても動く */ }
   const c = cellAt(e.clientX, e.clientY, 0); if (c < 0) return;
-  if (g.own.has(c)) { g.k = g.own.get(c); g.armed = true; jumpBack(g.k, g.paths[g.k].indexOf(c) + 1); return; }   // だれかの道の上＝その子を動かす
+  const taken = placesOf(c).filter(x => g.own.has(x)).sort((x, y) => (g.own.get(y) === g.k) - (g.own.get(x) === g.k));
+  if (taken.length && (taken.some(x => x === head(g.own.get(x))) || !(br.includes(c) && [0, 1, 2].some(k => !why(k, c))))) {   // だれかの道の上＝その子を動かす（橋の2回目は、下で渡らせる）
+    const x = taken.find(y => y === head(g.own.get(y))) ?? taken[0]; g.k = g.own.get(x); g.armed = true; jumpBack(g.k, g.paths[g.k].indexOf(x) + 1); return;
+  }
   const order = g.goal[c] !== undefined ? [g.goal[c]] : [g.k, ...[0, 1, 2].filter(k => k !== g.k)];
-  for (const k of order) if (goTo(k, c, k === g.k ? 99 : 1, true)) { g.k = k; g.armed = true; return; }
-  const near = order.find(k => dirTo(head(k), c) >= 0);
+  for (const k of order) if (goTo(k, c, k === g.k ? 99 : 1, true)) { g.k = k; g.armed = !g.wait; return; }
+  const near = order.find(k => dirTo(cell(head(k)), c) >= 0);
   if (near !== undefined) refuse(why(near, c), near, c); else toast('りんごの子からなぞってください');
 });
 board.addEventListener('pointermove', e => {
@@ -378,7 +460,7 @@ function toast(s) { const t = $('toast'); clearTimeout(toastT); if (!s) { t.clas
 
 $('undo').addEventListener('click', () => { initAudio(); undo(); });
 $('reset').addEventListener('click', () => {
-  initAudio(); if (!g || g.done || g.own.size === 3) return;
+  initAudio(); if (!g || g.done || g.own.size === 3) return; g.chain = 0;
   remember(); [0, 1, 2].forEach(k => cut(k, 1)); sfx.back(); toast('最初に戻しました。「もどす」で取り消せます');
 });
 $('pback').addEventListener('click', () => { initAudio(); saveSession(); showMap(); });
@@ -401,19 +483,16 @@ function giveHint() {
 }
 
 function win() {
-  g.done = true; g.pid = null; saveTick(); sfx.win();
+  g.done = true; g.pid = null; saveTick(); sfx.win(); const was = AREAS.map((_, i) => isOpen(i));
   const ms = Math.round(g.ms), k = key(A, I), s = g.hint ? 1 : Math.floor(ms / 1000) <= st.t ? 3 : 2, old = me.st[k], before = cleared(A);
   const better = !old || s > old.s || (s === old.s && ms < old.t);
   if (better) me.st[k] = { s, t: ms };   // 星が多い方、同じなら速い方を残す
   delete me.ses[k]; persist();
   submit();
-  for (let i = 0; i < 5; i++) firework(W * (0.15 + 0.7 * Math.random()), H * (0.15 + 0.35 * Math.random()), i * 0.16);
-  const mine = g;
-  setTimeout(() => { if (g === mine && screen === 'play') showClear(s, ms, old, better, before); }, 1150);
-}
-function firework(x, y, delay) {
-  const col = COLORS[Math.floor(Math.random() * 4)];
-  for (let i = 0; i < 20; i++) { const a = i / 20 * TAU, v = 70 + (i % 2) * 45; g.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: -delay, col }); }
+  g.opened = AREAS.filter((_, i) => !was[i] && isOpen(i));
+  const pts = []; for (let i = 0; i < Math.max(...g.paths.map(p => p.length)); i++) g.paths.forEach(p => { if (p[i] !== undefined) pts.push([PX(p[i]), PY(p[i])]); });   // 3人の道が同時に光っていく
+  const wait = celebrate(pts, CHARS.map(c => c.path), before), mine = g;
+  setTimeout(() => { if (g === mine && screen === 'play') showClear(s, ms, old, better, before); }, wait * 1000);
 }
 function nextStage() {
   for (let i = I + 1; i < STAGES[A].length; i++) if (!me.st[key(A, i)]) return [A, i];
@@ -429,11 +508,12 @@ function showClear(s, ms, old, better, before) {
   box.push(picture(120, 80, 'pic', () => drawRide(A, litSet(A), 0)));
   const now = cleared(A);
   if (now === 12 && before < 12) box.push(el('p', '全部の明かりがともりました！', 'gold'));
-  else if (now === OPEN_AT && before < OPEN_AT && A + 1 < AREAS.length) box.push(el('p', '次のエリア「' + AREAS[A + 1].name + '」が開きました！', 'gold'));
+  for (const ar of g.opened || []) box.push(el('p', '新しいエリア「' + ar.name + '」が開きました！', 'gold'));
   const nx = nextStage(), b = [btn('地図', 'sub', showMap), btn('もう一度', 'sub', () => openStage(A, I))];
   if (nx) b.push(btn('つぎの面', 'main', () => openStage(...nx)));
   box.push(row(...b));
   openModal('clear', ...box);
+  if (s === 3) FX.confetti(W, 60);
 }
 
 function saveTick() { const n = performance.now(); if (g) { if (!g.done && !document.hidden) g.ms += Math.min(1000, n - g.lastTick); g.lastTick = n; } }
@@ -452,21 +532,25 @@ function drawLantern(k, r, on, n) {   // まん中を原点にしたちょうち
   ctx.strokeStyle = CHARS[k].dark; ctx.lineWidth = r * 0.07; for (const y of [-0.45, 0.45]) { ctx.beginPath(); ctx.ellipse(0, r * y, r * 0.76, r * 0.12, 0, 0, TAU); ctx.stroke(); }
   if (n) text(String(n), 0, r * 0.04, r * 0.95, '#1a1030'); else mark(k, 0, 0, r * 0.34, CHARS[k].dark);
 }
+const jumps = (p, i) => !!g.mate[p[i]] && p[i - 1] === g.mate[p[i]].to;   // あわで飛んだ所
 function drawBoard() {
-  const s = cs, pad = s * 0.05, X = c => bx + (c % st.w + 0.5) * s, Y = c => by + (Math.floor(c / st.w) + 0.5) * s;
+  const s = cs, pad = s * 0.05, X = PX, Y = PY, qk = FX.quakeXY(), left = g.total - g.own.size;
   const info = g.paths.map((p, k) => (home(k) ? '✓' : '') + p.length + (st.n[k] ? '/' + st.n[k] : ''));
   if (info.join() !== g.shown) { g.shown = info.join(); $('kids').childNodes.forEach((d, k) => { d.lastChild.textContent = info[k]; }); }
-  ctx.save();
+  ctx.save(); ctx.translate(qk[0], qk[1]);
   if (g.shake > 0) ctx.translate(Math.sin(g.shake * 25) * 4 * g.shake, 0);
   // マス
   for (let c = 0; c < st.cells.length; c++) {
     if (st.cells[c] !== '.') continue;
-    const x = X(c) - s / 2 + pad, y = Y(c) - s / 2 + pad, z = s - pad * 2, k = g.own.get(c);
-    ctx.fillStyle = '#2c3380'; rr(x, y, z, z, s * 0.18);
+    const z = (s - pad * 2) * popIn(c), x = X(c) - z / 2, y = Y(c) - z / 2, k = g.own.get(c), bi = br.indexOf(c);
+    if (z <= 0) continue;
+    ctx.fillStyle = bi >= 0 ? '#0a0f33' : '#2c3380'; rr(x, y, z, z, s * 0.18);
+    if (bi >= 0) { const o = g.own.get(N + bi); ctx.save(); ctx.translate(X(c), Y(c)); FX.bridge(ctx, s, 0, k === undefined ? '' : CHARS[k].path, clock); FX.bridge(ctx, s, 1, o === undefined ? '' : CHARS[o].path, clock); ctx.restore(); continue; }
+    if (k === undefined && !g.done && left <= 5) { ctx.globalAlpha = 0.35 + 0.35 * Math.sin(clock * 7); ctx.fillStyle = '#ffe27a'; rr(x, y, z, z, s * 0.18); ctx.globalAlpha = 1; }   // のこりわずかになったら光って知らせる
     if (k !== undefined) {
-      const t = Math.min(1, (clock - (g.glow.has(c) ? g.glow.get(c) : -9)) / 0.22), q = z * (0.6 + 0.4 * t);
+      const t = Math.min(1, (clock - (g.glow.has(c) ? g.glow.get(c) : -9)) / 0.22), q = z * (0.6 + 0.4 * t + (FX.calm ? 0 : 0.2 * Math.sin(t * Math.PI)));
       ctx.globalAlpha = 0.25 + 0.6 * t; ctx.fillStyle = CHARS[k].path; rr(X(c) - q / 2, Y(c) - q / 2, q, q, s * 0.18 * q / z); ctx.globalAlpha = 1;
-    } else if (g.arrow[c] === undefined && g.goal[c] === undefined && g.apple[c] === undefined) { ctx.fillStyle = '#5560b8'; circ(X(c), Y(c), s * 0.075); }
+    } else if (g.arrow[c] === undefined && g.goal[c] === undefined && g.apple[c] === undefined && !g.mate[c]) { ctx.fillStyle = '#5560b8'; circ(X(c), Y(c), s * 0.075); }
   }
   // ヒント
   if (g.tip) {
@@ -474,16 +558,28 @@ function drawBoard() {
     if (!g.paths[k].some((c, i) => c !== p[i])) for (let i = g.paths[k].length; i < to; i++) {
       ctx.globalAlpha = 0.65 + 0.35 * Math.sin(clock * 5 - (i - g.paths[k].length) * 0.7); ctx.strokeStyle = CHARS[k].path;
       ctx.lineWidth = s * 0.07; rrPath(X(p[i]) - s * 0.4, Y(p[i]) - s * 0.4, s * 0.8, s * 0.8, s * 0.15); ctx.stroke();
-      ctx.lineWidth = s * 0.1; ctx.beginPath(); ctx.moveTo(X(p[i - 1]), Y(p[i - 1])); ctx.lineTo(X(p[i]), Y(p[i])); ctx.stroke(); ctx.globalAlpha = 1;
+      if (!jumps(p, i)) { ctx.lineWidth = s * 0.1; ctx.beginPath(); ctx.moveTo(X(p[i - 1]), Y(p[i - 1])); ctx.lineTo(X(p[i]), Y(p[i])); ctx.stroke(); }
+      ctx.globalAlpha = 1;
     }
   }
   // なぞった線（電飾のコード）
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   g.paths.forEach((p, k) => {
     for (const [col, w] of [['rgba(10,14,50,.55)', 0.2], ['#fff6c9', 0.11]]) {
-      ctx.strokeStyle = col; ctx.lineWidth = s * w; ctx.beginPath(); ctx.moveTo(X(p[0]), Y(p[0])); for (let i = 1; i < p.length; i++) ctx.lineTo(X(p[i]), Y(p[i])); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = s * w; ctx.beginPath(); ctx.moveTo(X(p[0]), Y(p[0])); for (let i = 1; i < p.length; i++) if (jumps(p, i)) ctx.moveTo(X(p[i]), Y(p[i])); else ctx.lineTo(X(p[i]), Y(p[i])); ctx.stroke();
     }
+    current(p, i => jumps(p, i));
+  });
+  // 光の橋：横の橋が、たての線の上をまたぐ
+  br.forEach((c, i) => {
+    const o = g.own.get(N + i); if (o === undefined && !g.own.has(c)) return; ctx.save(); ctx.translate(X(c), Y(c)); FX.bridge(ctx, s, 1, o === undefined ? '' : CHARS[o].path, clock);
+    if (o !== undefined) { const p = g.paths[o], l = p.length - 1, tip = p[l] === N + i, from = tip ? Math.sign(X(p[l - 1]) - X(c)) : -1; for (const [col, w] of [['rgba(10,14,50,.55)', 0.2], ['#fff6c9', 0.11]]) { ctx.strokeStyle = col; ctx.lineWidth = s * w; ctx.lineCap = 'butt'; ctx.beginPath(); ctx.moveTo(from * s / 2, 0); ctx.lineTo(tip ? 0 : s / 2, 0); ctx.stroke(); } }
+    ctx.restore();
+  });
+  ctx.lineCap = 'round';
+  g.paths.forEach((p, k) => {
     p.forEach((c, i) => {
+      if (br.includes(cell(c)) || g.mate[c]) return;
       if (g.goal[c] !== undefined || g.apple[c] !== undefined || g.arrow[c] !== undefined) return;
       if (g.done) { ctx.globalAlpha = 0.25 + 0.3 * (0.5 + 0.5 * Math.sin(clock * 9 - i * 0.6)); ctx.fillStyle = '#fff6c9'; circ(X(c), Y(c), s * 0.28); ctx.globalAlpha = 1; }
       mark(k, X(c), Y(c), s * 0.11, CHARS[k].dark);
@@ -495,6 +591,12 @@ function drawBoard() {
     ctx.fillStyle = '#0d5c86'; rr(-s * 0.32, -s * 0.24, s * 0.64, s * 0.48, s * 0.12);
     ctx.fillStyle = '#8fe9ff'; ctx.beginPath(); ctx.moveTo(-s * 0.24, -s * 0.07); ctx.lineTo(s * 0.02, -s * 0.07); ctx.lineTo(s * 0.02, -s * 0.18); ctx.lineTo(s * 0.26, 0); ctx.lineTo(s * 0.02, s * 0.18); ctx.lineTo(s * 0.02, s * 0.07); ctx.lineTo(-s * 0.24, s * 0.07); ctx.fill();
     ctx.restore();
+  }
+  for (const [p, q] of st.c || []) for (const c of [p, q]) {   // あわ
+    const j = g.mate[c].j, wob = FX.calm ? 0 : Math.sin(clock * 2.2 + c) * 0.02, col = ['#7fe3ff', '#ffd76a', '#e0b0ff'][j % 3];
+    ctx.save(); ctx.translate(X(c), Y(c) + s * wob); ctx.fillStyle = 'rgba(10,30,60,.75)'; circ(0, 0, s * 0.4); ctx.globalAlpha = 0.3; ctx.fillStyle = col; circ(0, 0, s * (0.38 + wob)); ctx.globalAlpha = 1; ctx.strokeStyle = col; ctx.lineWidth = s * 0.05; ctx.beginPath(); ctx.arc(0, 0, s * (0.37 + wob), 0, TAU); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(-s * 0.17, -s * 0.19, s * 0.08, s * 0.045, -0.7, 0, TAU); ctx.fill(); if (!g.done && !(FX.calm)) { ctx.fillStyle = col; const u = (clock * 0.6 + c * 0.37) % 1; ctx.globalAlpha = 1 - u; circ(s * 0.24, s * (0.2 - u * 0.6), s * 0.045); ctx.globalAlpha = 1; }
+    text('ABC'[j], 0, s * 0.02, s * 0.4, '#fff'); ctx.restore();
   }
   for (const [c, k] of st.o) { ctx.fillStyle = '#12183f'; circ(X(c), Y(c), s * 0.38); drawApple(X(c), Y(c) + s * 0.06, s * 0.26, CHARS[k].path, '#fff'); mark(k, X(c), Y(c) + s * 0.08, s * 0.1, CHARS[k].dark); }
   st.g.forEach((c, k) => { ctx.save(); ctx.translate(X(c), Y(c)); drawLantern(k, s * 0.38, home(k), st.n[k]); ctx.restore(); });
@@ -514,22 +616,23 @@ function drawBoard() {
     ctx.save(); ctx.translate(X(h) + (at ? s * 0.28 : 0), Y(h) + s * (at ? 0.46 : 0.4) - hop); ctx.scale(z, z); drawChar(CHARS[k], g.pid !== null && k === g.k ? Math.sin(clock * 14) * 1.6 : 0); ctx.restore();
   });
   ctx.restore();
-  for (const p of g.parts) { if (p.t < 0 || p.t > 1.1) continue; ctx.globalAlpha = 1 - p.t / 1.1; ctx.fillStyle = p.col; circ(p.x + p.vx * p.t, p.y + p.vy * p.t + 40 * p.t * p.t, 3); }
   ctx.globalAlpha = 1;
 }
 
-let lastT = 0, lastDraw = 0, lastSave = 0;
+let lastT = 0, lastDraw = 0, lastSave = 0, nextShow = 1;
+function drawAll() { drawBG(); if (screen === 'play' && g) drawBoard(); FX.draw(ctx, W, H); }
 function frame(ts) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (ts - lastT) / 1000 || 0); lastT = ts; clock += dt;
+  const dt = Math.min(0.05, (ts - lastT) / 1000 || 0); lastT = ts; clock += dt; FX.step(dt);
+  if (screen === 'title' && !calm && (nextShow -= dt) < 0) { nextShow = 1.4 + Math.random() * 1.6; FX.shell(W * (0.1 + 0.8 * Math.random()), H * (0.06 + 0.24 * Math.random()), 0, { from: H * 0.6, size: Math.min(W, H) * (0.1 + 0.09 * Math.random()) }); }   // はじめの画面でも花火が上がる
   if (screen !== 'play' && ts - lastDraw < 48) return;   // 遊んでいない時は軽く
   lastDraw = ts;
   if (screen === 'play' && g) {
     if (!g.done) { if (modalKind) g.lastTick = performance.now(); else saveTick(); if (ts - lastSave > 3000) { lastSave = ts; saveSession(); } }
     const c = mmss(g.ms); if ($('pclock').textContent !== c) $('pclock').textContent = c;
-    g.shake = Math.max(0, g.shake - dt * 4); for (const p of g.parts) p.t += dt;
+    g.shake = Math.max(0, g.shake - dt * 4); BGM.drums(g.done || g.own.size > g.total * 0.7 ? 2 : g.own.size > g.total * 0.35 ? 1 : 0);
   }
-  drawBG(); if (screen === 'play' && g) drawBoard();
+  drawAll();
 }
 
 // ---------- 画面 ----------
@@ -545,7 +648,7 @@ function showTitle() {
     name = n; inp.blur(); ensurePlayer(n, charId); me = P(n); if (Object.keys(me.st).length) submit(); showMap();
   };
   inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) go(); });
-  t.replaceChildren(h, el('p', '3人で手分けして、夜の遊園地に明かりをともそう'), chars, lab, again, row(btn('ランキング', 'sub', showRank), btn('あそぶ', 'main', go), el('span', 'ver.' + VER, 'ver')), AORINGO.links('tewake'));
+  t.replaceChildren(h, el('p', '3人で手分けして、夜の遊園地に明かりをともそう'), chars, lab, again, row(btn('ランキング', 'sub', showRank), btn('あそぶ', 'main', go), btn('', 'sub bgm', () => setSound(soundMode() === 0 ? 1 : 0)), el('span', 'ver.' + VER, 'ver')), AORINGO.links('tewake'));
   show('title');
 }
 function showMap() {
@@ -554,7 +657,8 @@ function showMap() {
   const box = $('areas'); let target = null;
   box.replaceChildren(...AREAS.map((ar, a) => {
     const open = isOpen(a), d = el('div', null, 'area' + (open ? '' : ' lock')), hd = el('div', null, 'head'), tx = el('div');
-    tx.append(el('h2', (a + 1) + '　' + ar.name), el('p', open ? ar.tip : '「' + AREAS[a - 1].name + '」を' + OPEN_AT + '面解くと開きます'));
+    tx.append(el('h2', (a + 1) + '　' + ar.name), el('p', open ? ar.tip : '「' + AREAS[a - 1].name + '」を' + OPEN_AT + '面' + (OPEN_ALL[a] ? '解くか、全部で' + OPEN_ALL[a] + '面' : '') + '解くと開きます'));
+    if (OPEN_ALL[a] && !cleared(a)) tx.firstChild.append(el('small', '新しいしかけ', 'new'));
     if (open) tx.append(el('p', '点灯 ' + cleared(a) + '/12　★' + starsIn(a) + '/36', 'gold'));
     hd.append(picture(120, 80, '', () => drawRide(a, litSet(a), 0)), tx); d.append(hd);
     if (open) {
@@ -625,5 +729,5 @@ setInterval(() => { if (!document.hidden && listOf(UNSENT).length) sync(); }, 20
 if (!LOCAL) setInterval(checkUpdate, 60000);
 
 showTitle(); sync(); checkUpdate(); requestAnimationFrame(frame);
-if (LOCAL) window.__game = { get g() { return g; }, get st() { return st; }, get me() { return me; }, openStage, why, center: c => [bx + (c % st.w + 0.5) * cs, by + (Math.floor(c / st.w) + 0.5) * cs], sync };
+if (LOCAL) window.__game = { get g() { return g; }, get st() { return st; }, get me() { return me; }, openStage, why, cell, showMap, center: c => [PX(c), PY(c)], sync, fx: FX, draw: () => { drawAll(); } };
 })();
