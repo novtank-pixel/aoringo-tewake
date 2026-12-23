@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VER = 9;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
+const VER = 10;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyGWZPgVbXgS99FsLrFBNIUAAEjuXwLhySjSo-O9SQw9QW5WXpjiG5piVDauiBjV0zwqw/exec';     // 家族の順位表の保存係（Google側）のアドレス
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $ = id => document.getElementById(id);
@@ -56,6 +56,8 @@ if (!name) {            // 姉妹作で使っている名前があれば、入�
 }
 const charOf = id => CHARS.find(c => c.id === id) || CHARS[0];
 const key = (a, i) => (a + 1) + '-' + (i + 1);
+const SET = 12, setOf = i => Math.floor(i / SET), sets = a => Math.ceil(STAGES[a].length / SET);   // 12面で1組。1組そろうと乗り物が全点灯する
+const clearedIn = (a, b) => STAGES[a].slice(b * SET, b * SET + SET).filter((_, i) => me.st[key(a, b * SET + i)]).length;
 const cleared = a => STAGES[a].filter((_, i) => me.st[key(a, i)]).length;
 const starsIn = a => STAGES[a].reduce((s, _, i) => s + ((me.st[key(a, i)] || {}).s || 0), 0);
 const isOpen = a => a === 0 || cleared(a) > 0 || cleared(a - 1) >= OPEN_AT || (OPEN_ALL[a] && Object.keys(me.st).length >= OPEN_ALL[a]);
@@ -241,7 +243,7 @@ function bulbs(a, lit, t) {
     } else { ctx.fillStyle = '#6a6fa8'; circ(x, y, 1.6); }
   });
 }
-const litSet = a => new Set(STAGES[a].map((_, i) => i).filter(i => me && me.st[key(a, i)]));
+const litSet = (a, b) => new Set(Array.from({ length: SET }, (_, i) => i).filter(i => me && me.st[key(a, b * SET + i)]));   // 組 b の、点いている電球
 
 // ---------- 背景 ----------
 let W = 0, H = 0, clock = 0, headTop = 0;   // headTop=題名の上の端
@@ -396,7 +398,7 @@ function current(p, jump) {
 }
 // 点灯した時の見せ場。返すのは、結果の窓を出すまでの秒
 function celebrate(pts, cols, before) {
-  const grand = cleared(A) === 12 && before < 12; buzz(grand ? [40, 60, 40, 60, 40, 60, 160] : [30, 50, 80]); sfx.kira();
+  const grand = clearedIn(A, setOf(I)) === SET && before < SET; buzz(grand ? [40, 60, 40, 60, 40, 60, 160] : [30, 50, 80]); sfx.kira();
   return FX.finale({ W, H, pts, cols, cx: bx + st.w * cs / 2, cy: by + st.h * cs / 2, grand, title: grand ? '全点灯！' : '点灯！', sub: grand ? AREAS[A].name + 'に明かりがもどった！' : '', bang: sfx.boom });
 }
 function resize() {
@@ -485,7 +487,7 @@ function giveHint() {
 
 function win() {
   g.done = true; g.pid = null; saveTick(); sfx.win(); const was = AREAS.map((_, i) => isOpen(i));
-  const ms = Math.round(g.ms), k = key(A, I), s = g.hint ? 1 : Math.floor(ms / 1000) <= st.t ? 3 : 2, old = me.st[k], before = cleared(A);
+  const ms = Math.round(g.ms), k = key(A, I), s = g.hint ? 1 : Math.floor(ms / 1000) <= st.t ? 3 : 2, old = me.st[k], before = clearedIn(A, setOf(I));
   const better = !old || s > old.s || (s === old.s && ms < old.t);
   if (better) me.st[k] = { s, t: ms };   // 星が多い方、同じなら速い方を残す
   delete me.ses[k]; persist();
@@ -506,9 +508,9 @@ function showClear(s, ms, old, better, before) {
   for (let i = 0; i < 3; i++) sr.append(el(i < s ? 'b' : 'span', '★'));
   box.push(sr, el('p', mmss(ms) + '（★★★の目標 ' + mmss(st.t * 1000) + '）' + (old && better ? '　自己ベスト！' : '')));
   if (s === 1) box.push(el('p', 'もう一度、ヒントなしで解くと星が増えます。'));
-  box.push(picture(120, 80, 'pic', () => drawRide(A, litSet(A), 0)));
-  const now = cleared(A);
-  if (now === 12 && before < 12) box.push(el('p', '全部の明かりがともりました！', 'gold'));
+  box.push(picture(120, 80, 'pic', () => drawRide(A, litSet(A, setOf(I)), 0)));
+  const now = clearedIn(A, setOf(I));
+  if (now === SET && before < SET) box.push(el('p', '全部の明かりがともりました！', 'gold'));
   for (const ar of g.opened || []) box.push(el('p', '新しいエリア「' + ar.name + '」が開きました！', 'gold'));
   const nx = nextStage(), b = [btn('地図', 'sub', showMap), btn('もう一度', 'sub', () => openStage(A, I))];
   if (nx) b.push(btn('つぎの面', 'main', () => openStage(...nx)));
@@ -594,10 +596,10 @@ function drawBoard() {
     ctx.restore();
   }
   for (const [p, q] of st.c || []) for (const c of [p, q]) {   // あわ
-    const j = g.mate[c].j, wob = FX.calm ? 0 : Math.sin(clock * 2.2 + c) * 0.02, col = ['#7fe3ff', '#ffd76a', '#e0b0ff'][j % 3];
+    const j = g.mate[c].j, wob = FX.calm ? 0 : Math.sin(clock * 2.2 + c) * 0.02, col = ['#7fe3ff', '#ffd76a', '#e0b0ff', '#ff9d5c'][j % 4];
     ctx.save(); ctx.translate(X(c), Y(c) + s * wob); ctx.fillStyle = 'rgba(10,30,60,.75)'; circ(0, 0, s * 0.4); ctx.globalAlpha = 0.3; ctx.fillStyle = col; circ(0, 0, s * (0.38 + wob)); ctx.globalAlpha = 1; ctx.strokeStyle = col; ctx.lineWidth = s * 0.05; ctx.beginPath(); ctx.arc(0, 0, s * (0.37 + wob), 0, TAU); ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(-s * 0.17, -s * 0.19, s * 0.08, s * 0.045, -0.7, 0, TAU); ctx.fill(); if (!g.done && !(FX.calm)) { ctx.fillStyle = col; const u = (clock * 0.6 + c * 0.37) % 1; ctx.globalAlpha = 1 - u; circ(s * 0.24, s * (0.2 - u * 0.6), s * 0.045); ctx.globalAlpha = 1; }
-    text('ABC'[j], 0, s * 0.02, s * 0.4, '#fff'); ctx.restore();
+    text('ABCD'[j], 0, s * 0.02, s * 0.4, '#fff'); ctx.restore();
   }
   for (const [c, k] of st.o) { ctx.fillStyle = '#12183f'; circ(X(c), Y(c), s * 0.38); drawApple(X(c), Y(c) + s * 0.06, s * 0.26, CHARS[k].path, '#fff'); mark(k, X(c), Y(c) + s * 0.08, s * 0.1, CHARS[k].dark); }
   st.g.forEach((c, k) => { ctx.save(); ctx.translate(X(c), Y(c)); drawLantern(k, s * 0.38, home(k), st.n[k]); ctx.restore(); });
@@ -660,16 +662,20 @@ function showMap() {
     const open = isOpen(a), d = el('div', null, 'area' + (open ? '' : ' lock')), hd = el('div', null, 'head'), tx = el('div');
     tx.append(el('h2', (a + 1) + '　' + ar.name), el('p', open ? ar.tip : '「' + AREAS[a - 1].name + '」を' + OPEN_AT + '面' + (OPEN_ALL[a] ? '解くか、全部で' + OPEN_ALL[a] + '面' : '') + '解くと開きます'));
     if (OPEN_ALL[a] && !cleared(a)) tx.firstChild.append(el('small', '新しいしかけ', 'new'));
-    if (open) tx.append(el('p', '点灯 ' + cleared(a) + '/12　★' + starsIn(a) + '/36', 'gold'));
-    hd.append(picture(120, 80, '', () => drawRide(a, litSet(a), 0)), tx); d.append(hd);
+    if (open) tx.append(el('p', '点灯 ' + cleared(a) + '/' + STAGES[a].length + '　★' + starsIn(a) + '/' + STAGES[a].length * 3, 'gold'));
+    const nx = STAGES[a].findIndex((_, i) => !me.st[key(a, i)]);
+    let cur = a === me.last[0] ? setOf(me.last[1]) : setOf(Math.max(0, nx)); if (a === me.last[0] && clearedIn(a, cur) === SET && nx >= 0) cur = setOf(nx);   // 最初に見せる組：遊んでいた組（全部解けていたら、次の面がある組）
+    const pic = () => { const p = picture(120, 80, '', () => drawRide(a, litSet(a, cur), 0)); if (hd.firstChild && hd.firstChild !== tx) hd.firstChild.replaceWith(p); else hd.prepend(p); };
+    hd.append(tx); pic(); d.append(hd);
     if (open) {
-      const chips = el('div', null, 'chips'), nx = STAGES[a].findIndex((_, i) => !me.st[key(a, i)]);
-      STAGES[a].forEach((_, i) => {
-        const r = me.st[key(a, i)], b = btn(String(i + 1), 'chip' + (r ? ' done' : '') + (i === nx ? ' next' : ''), () => openStage(a, i)), s = el('i');
+      const tabs = el('div', null, 'sets'), chips = el('div', null, 'chips');
+      const fill = () => { chips.replaceChildren(); tabs.childNodes.forEach((x, b) => { x.classList.toggle('on', b === cur); x.setAttribute('aria-pressed', b === cur); }); STAGES[a].slice(cur * SET, cur * SET + SET).forEach((_, k) => {
+        const i = cur * SET + k, r = me.st[key(a, i)], b = btn(String(i + 1), 'chip' + (r ? ' done' : '') + (i === nx ? ' next' : ''), () => openStage(a, i)), s = el('i');
         if (r) { s.append(el('b', '★'.repeat(r.s)), '★'.repeat(3 - r.s)); }
         b.setAttribute('aria-label', ar.name + ' ' + (i + 1) + '面' + (r ? ' 星' + r.s : '')); b.append(s); chips.append(b);
-      });
-      d.append(chips);
+      }); };
+      for (let b = 0; b < sets(a); b++) { const n = clearedIn(a, b), x = btn((b * SET + 1) + '〜' + (b * SET + SET), 'set' + (n === SET ? ' full' : ''), () => { cur = b; pic(); fill(); }); x.append(el('i', n === SET ? '全点灯' : n + '/' + SET)); tabs.append(x); }
+      fill(); d.append(tabs, chips);
     }
     if (a === me.last[0]) target = d;
     return d;
