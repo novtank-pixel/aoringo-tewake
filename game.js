@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VER = 8;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
+const VER = 9;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyGWZPgVbXgS99FsLrFBNIUAAEjuXwLhySjSo-O9SQw9QW5WXpjiG5piVDauiBjV0zwqw/exec';     // 家族の順位表の保存係（Google側）のアドレス
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $ = id => document.getElementById(id);
@@ -347,7 +347,7 @@ function advance(k, c) {   // あわに入って飛んだら true
       if (g.own.size === g.total) { win(); return; }
       toast('まだ暗いマスが ' + (g.total - g.own.size) + ' つあります');
     }
-    sfx.num(); buzz(25); FX.word('とうちゃく！', PX(b), PY(b) - cs * 0.8, Math.min(cs * 0.5, 30), CHARS[k].path); FX.ring(PX(b), PY(b), cs * 1.6, CHARS[k].path, 6, 0.6); FX.spark(PX(b), PY(b), CHARS[k].path, 20, 170, 3);
+    sfx.num(); buzz(25); if (onTrack()) FX.word('とうちゃく！', PX(b), PY(b) - cs * 0.8, Math.min(cs * 0.5, 30), CHARS[k].path); FX.ring(PX(b), PY(b), cs * 1.6, CHARS[k].path, 6, 0.6); FX.spark(PX(b), PY(b), CHARS[k].path, 20, 170, 3);
   } else { sfx.step(g.own.size, g.chain); cheer(b); }
 }
 function cut(k, n) { g.paths[k].splice(n).forEach(c => g.own.delete(c)); }
@@ -384,8 +384,9 @@ function popIn(c) {
 // 1マス進むごとの火花と波紋
 function trail(from, to, k) { const x = PX(to), y = PY(to), col = CHARS[k].path; FX.ring(x, y, cs * (0.62 + Math.min(g.chain, 24) * 0.02), col, 3, 0.36); FX.spark(x, y, col, 4 + Math.min(6, g.chain >> 2), 90 + Math.min(g.chain, 30) * 3); }
 const CHEER = { 8: 'いいね！', 16: 'のってる！', 24: 'すごい！', 32: 'とまらない！', 44: 'かみわざ！' };
-function cheer(b) {   // 止まらずになぞり続けると、文字が飛び出す
-  const w = CHEER[g.chain]; if (!w) return;
+const onTrack = () => g.paths.every((p, k) => p.every((c, i) => c === st.sol[k][i]));   // 3人とも、正しい道の途中か（答えは1通り）
+function cheer(b) {   // 止まらずになぞり続けると、文字が飛び出す。だれかがまちがった道に入っている時は、ほめない
+  const w = CHEER[g.chain]; if (!w || !onTrack()) return;
   FX.word(w, PX(b), PY(b) - cs * 0.9, Math.min(W * 0.085, 44), FX.COLORS[(g.chain >> 3) % 6]); FX.spark(PX(b), PY(b), '#ffe27a', 18, 210, 3.2); FX.ring(PX(b), PY(b), cs * 2, '#fff', 5, 0.55); sfx.kira(); buzz(15);
 }
 // 線の上を流れる電気
