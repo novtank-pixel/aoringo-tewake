@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VER = 16;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
+const VER = 17;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyGWZPgVbXgS99FsLrFBNIUAAEjuXwLhySjSo-O9SQw9QW5WXpjiG5piVDauiBjV0zwqw/exec';     // 家族の順位表の保存係（Google側）のアドレス
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $ = id => document.getElementById(id);
@@ -408,6 +408,7 @@ function goTo(k, c, reach, quiet) {
 }
 
 const board = $('board');
+const PAD = matchMedia('(min-width:700px) and (min-height:600px) and (any-pointer:coarse)');   // iPadなど大きい画面か（index.html の同じ条件とそろえる）
 let bx = 0, by = 0, cs = 40;   // 盤面の左上とマスの大きさ
 const PX = c => bx + (cell(c) % st.w + 0.5) * cs, PY = c => by + (Math.floor(cell(c) / st.w) + 0.5) * cs;
 // 盤の出だし：スタートから波のようにマスが広がって現れる
@@ -459,7 +460,7 @@ function resize() {
   if (partyOn) AOSHOW.resize(W, H, devicePixelRatio, H * (W <= H ? 0.7 : 0.8), W <= H);
   if (screen === 'play' && st) {
     const r = board.getBoundingClientRect();
-    cs = Math.max(20, Math.min((r.width - 20) / st.w, (r.height - 20) / st.h, 78));
+    cs = Math.max(20, Math.min((r.width - 20) / st.w, (r.height - 20) / st.h, PAD.matches ? 124 : 78));
     bx = r.left + (r.width - cs * st.w) / 2; by = r.top + (r.height - cs * st.h) / 2;
   }
 }
