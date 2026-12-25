@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VER = 20;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
+const VER = 21;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyGWZPgVbXgS99FsLrFBNIUAAEjuXwLhySjSo-O9SQw9QW5WXpjiG5piVDauiBjV0zwqw/exec';     // 家族の順位表の保存係（Google側）のアドレス
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $ = id => document.getElementById(id);
@@ -144,9 +144,10 @@ document.addEventListener('click', e => {
 });
 
 // ---------- 全画面（Galaxy など。iPhone のブラウザにはこの機能がないので、ボタンも出さない） ----------
+const INAPP = matchMedia('(display-mode:standalone)').matches || matchMedia('(display-mode:fullscreen)').matches;        // アプリとして開いている時は、全画面を頼まない（頼むと Chrome が下に白い案内を出す）
 const FULL = (() => {
   const root = document.documentElement, req = root.requestFullscreen || root.webkitRequestFullscreen, exit = document.exitFullscreen || document.webkitExitFullscreen, now = () => document.fullscreenElement || document.webkitFullscreenElement;
-  const can = !!req && !IPHONE && document.fullscreenEnabled !== false && matchMedia('(pointer:coarse)').matches, KEY = 'aoringo_full_v1';
+  const can = !INAPP && !!req && !IPHONE && document.fullscreenEnabled !== false && matchMedia('(pointer:coarse)').matches, KEY = 'aoringo_full_v1';
   const want = () => can && load(KEY, 1) !== 0;    // 何も選んでいない時は、全画面で遊ぶ
   const enter = () => { if (!want() || now()) return; try { const p = req.call(root, { navigationUI: 'hide' }); if (p && p.catch) p.catch(() => {}); } catch (e) { /* 断られたら今のまま */ } };
   const label = () => document.querySelectorAll('.full').forEach(b => { b.textContent = '全画面 ' + (want() ? 'オン' : 'オフ'); b.classList.toggle('on', want()); b.setAttribute('aria-pressed', want()); });
