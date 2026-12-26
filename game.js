@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VER = 24;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
+const VER = 25;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyGWZPgVbXgS99FsLrFBNIUAAEjuXwLhySjSo-O9SQw9QW5WXpjiG5piVDauiBjV0zwqw/exec';     // 家族の順位表の保存係（Google側）のアドレス
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $ = id => document.getElementById(id);
