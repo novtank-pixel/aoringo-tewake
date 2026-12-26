@@ -63,8 +63,9 @@ function css() {
 #box h3.tb-h{margin:14px 0 4px;font-size:15px;color:#ffe27a}
 .tb-book{display:grid;gap:5px;text-align:left}
 .tb-book div{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;background:rgba(255,255,255,.06);border-radius:12px;padding:4px 8px 4px 11px}
-.tb-book b{font-size:14px;line-height:1.25;min-width:0}.tb-book b small{display:block;font-size:10.5px;font-weight:400;color:#aeb2e6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-book b{font-size:14px;line-height:1.25;min-width:0;container-type:inline-size}.tb-book b em{display:block;font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;font-size:clamp(9.5px,calc(100cqw / var(--n)),14px)}.tb-book b small{display:block;font-size:10.5px;font-weight:400;color:#aeb2e6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tb-book span{display:flex;gap:4px}.tb-book canvas{width:48px;height:48px}
+@media (max-width:380px){.tb-book div{gap:6px;padding-left:9px}.tb-book span{gap:3px}.tb-book canvas{width:40px;height:40px}}
 .tb-news{border:2px solid #b8f27a;border-radius:14px;overflow:hidden;background:linear-gradient(#1d2670,#0f1440 75%);text-align:left}
 .tb-bar{display:flex;align-items:center;gap:8px;padding:5px 11px;background:linear-gradient(90deg,#c9f58d,#7ddc6c);color:#0f3a1c}
 .tb-bar b{font-size:14.5px;white-space:nowrap}.tb-bar span{flex:1;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -278,7 +279,7 @@ function worldPic() {
     if (cur) { const p = on(s, 0.5), bw = 44, bx = 250 - bw / 2, by = y - s * 29 - 7; dot(p[0], p[1], 7, 'rgba(184,242,122,.4)'); dot(p[0], p[1], 3.8, '#b8f27a'); g.fillStyle = '#b8f27a'; g.beginPath(); g.moveTo(bx + 6, by); g.arcTo(bx + bw, by, bx + bw, by + 14, 6); g.arcTo(bx + bw, by + 14, bx, by + 14, 6); g.arcTo(bx, by + 14, bx, by, 6); g.arcTo(bx, by, bx + bw, by, 6); g.fill(); tx('いまここ', 250, by + 7.5, 9.5, '#12301a'); }
   }
   dot(G[0], G[1], 7, '#fffdf4'); g.strokeStyle = '#d8456a'; g.lineWidth = 2.2; g.stroke(); g.fillStyle = '#d8456a'; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? 1.9 : 4.4; g.lineTo(G[0] + Math.cos(a) * q, G[1] + Math.sin(a) * q); } g.fill();
-  tx('夢の国ゲート', 170, 104, 9.5, '#fff', 'left');
+  g.font = `800 9px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.strokeStyle = 'rgba(8,10,44,.9)'; g.lineWidth = 3; g.strokeText('夢の国ゲート', 187, 104); tx('夢の国ゲート', 187, 104, 9, '#fff');   // 線の上でも読めるよう、文字にふちを付ける
   g.save(); g.translate(K[0], K[1]); g.fillStyle = '#3a2470'; g.fillRect(-9, -6, 18, 13); g.fillRect(-12, -1, 5, 8); g.fillRect(7, -1, 5, 8); g.beginPath(); g.moveTo(-10, -6); g.lineTo(0, -19); g.lineTo(10, -6); g.fill(); g.fillStyle = '#ffe27a'; g.fillRect(-1.5, -1, 3, 5); g.strokeStyle = '#c9a0ff'; g.lineWidth = 1.2; g.strokeRect(-9, -6, 18, 13); g.restore();
   tx('影の大王の城', 337, 106, 8.5, '#c9a0ff', 'right');
   return c;
@@ -298,7 +299,7 @@ function book(o) {
   out.push(el('h3', 'tb-h', '駅スタンプ帳（' + W0.line + '）'));
   out.push(el('p', '', nx ? '12面そろうと、駅スタンプが1つ。あと' + nx.more + 'こで「' + nx.name + '」です。' : '全部の駅スタンプが そろいました。りっぱな「社長」です！'));
   const bk = el('div', 'tb-book');
-  cfg.areas.forEach((nm, a) => { const d = el('div'), b = el('b', '', (a + 1) + '　' + nm), sp = el('span'); b.append(el('small', '', 'てつたびの「' + W0.near[a] + '」すぐ')); for (let k = 0; k < SETS; k++) sp.append(stamp(a, k, !!(mine && mine.st[a][k]), 48)); d.append(b, sp); bk.append(d); });
+  cfg.areas.forEach((nm, a) => { const d = el('div'), b = el('b'), em = el('em', '', (a + 1) + '　' + nm), sp = el('span'); em.style.setProperty('--n', String(nm.length + 1.7)); b.append(em); b.append(el('small', '', 'てつたびの「' + W0.near[a] + '」すぐ')); for (let k = 0; k < SETS; k++) sp.append(stamp(a, k, !!(mine && mine.st[a][k]), 48)); d.append(b, sp); bk.append(d); });
   out.push(bk);
   return out;
 }
