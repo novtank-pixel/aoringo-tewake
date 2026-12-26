@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VER = 25;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
+const VER = 26;          // 版の番号（index.html の ?v= と ver.txt も同じ数にそろえる）
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyGWZPgVbXgS99FsLrFBNIUAAEjuXwLhySjSo-O9SQw9QW5WXpjiG5piVDauiBjV0zwqw/exec';     // 家族の順位表の保存係（Google側）のアドレス
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $ = id => document.getElementById(id);
@@ -283,6 +283,11 @@ function bulbs(a, lit, t) {
   });
 }
 const litSet = (a, b) => new Set(Array.from({ length: SET }, (_, i) => i).filter(i => me && me.st[key(a, b * SET + i)]));   // 組 b の、点いている電球
+// ---------- 旅（tabi.js）：エリアは「駅」。12面そろうと駅スタンプ。てつたびナイトと同じ世界 ----------
+const stampsOf = a => Array.from({ length: sets(a) }, (_, b) => !!me && clearedIn(a, b) === SET), stampN = () => AREAS.reduce((n, _, a) => n + stampsOf(a).filter(Boolean).length, 0);
+AOTABI.setup({ game: 'tewake', areas: AREAS.map(a => a.name), pic: (a, n) => picture(120, 80, '', () => drawRide(a, new Set(Array.from({ length: n }, (_, i) => i)), 0, false)) });
+function showBook() { const t = document.querySelector('#title input'); openModal('tabi', ...AOTABI.book({ name: me ? name : (t && clean(t.value)) || name }), row(btn('とじる', 'main', closeModal))); }
+let tabi = null;
 
 // ---------- 背景 ----------
 let W = 0, H = 0, clock = 0;
@@ -579,15 +584,18 @@ function nextStage() {
   return A + 1 < STAGES.length && isOpen(A + 1) ? [A + 1, 0] : null;
 }
 function showClear(s, ms, old, better, before) {
-  const box = [el('h2', '点灯！')], sr = el('div', null, 'stars');
+  const now = clearedIn(A, setOf(I)), got = now === SET && before < SET, box = [], sr = el('div', null, 'stars');
+  if (got) { const n = stampN(); box.push(AOTABI.news({ a: A, b: setOf(I), name, stamps: n, was: n - 1, full: stampsOf(A).every(Boolean), opened: (g.opened || []).map(x => x.name), left: ALL - Object.keys(me.st).length, snd: () => { hit(0.5, 1.5); tone(150, 0.2, 0.22, 0, 'sine', 60); buzz(30); } })); }   // 12面そろった：駅スタンプと速報
+  else box.push(el('h2', '点灯！'));
   sr.setAttribute('aria-label', '星' + s + 'つ');
   for (let i = 0; i < 3; i++) sr.append(el(i < s ? 'b' : 'span', '★'));
   box.push(sr, el('p', mmss(ms) + '（★★★の目標 ' + mmss(st.t * 1000) + '）' + (old && better ? '　自己ベスト！' : '')));
   if (s === 1) box.push(el('p', 'もう一度、ヒントなしで解くと星が増えます。'));
-  const duo = el('div', null, 'duo'); duo.append(AOTALK.mini(AOSERIFU.star(s, old && better)), picture(120, 80, 'pic', () => drawRide(A, litSet(A, setOf(I)), 0))); box.push(duo);
-  const now = clearedIn(A, setOf(I));
-  if (now === SET && before < SET) box.push(el('p', '全部の明かりがともりました！', 'gold'));
-  for (const ar of g.opened || []) box.push(el('p', '新しいエリア「' + ar.name + '」が開きました！', 'gold'));
+  if (!got) {
+    const duo = el('div', null, 'duo'); duo.append(AOTALK.mini(AOSERIFU.star(s, old && better)), picture(120, 80, 'pic', () => drawRide(A, litSet(A, setOf(I)), 0))); box.push(duo);
+    if (now < SET) { const way = el('p', null, 'tb-way'), mt = el('span', null, 'mt'), bar = el('s'); bar.style.width = Math.round(now / SET * 100) + '%'; mt.append(bar); way.append('駅スタンプまで あと' + (SET - now) + '面', mt); box.push(way); }
+    for (const ar of g.opened || []) box.push(el('p', '新しい駅「' + ar.name + '」が開きました！', 'gold'));
+  }
   const nx = nextStage(), b = [btn('地図', 'sub', showMap), btn('もう一度', 'sub', () => openStage(A, I))];
   if (nx) b.push(btn('つぎの面', 'main', () => openStage(...nx)));
   box.push(row(...b));
@@ -622,12 +630,14 @@ function drawBoard() {
     if (st.cells[c] !== '.') continue;
     const z = (s - pad * 2) * popIn(c), x = X(c) - z / 2, y = Y(c) - z / 2, k = g.own.get(c), bi = br.indexOf(c);
     if (z <= 0) continue;
+    if (bi < 0) { ctx.fillStyle = 'rgba(5,7,36,.5)'; rr(x, y + s * 0.045, z, z, s * 0.18); }   // マスの影（少し浮いて見える）
     ctx.fillStyle = bi >= 0 ? '#0a0f33' : '#2c3380'; rr(x, y, z, z, s * 0.18);
+    if (bi < 0 && k === undefined) { ctx.fillStyle = 'rgba(255,255,255,.055)'; rr(x + z * 0.08, y + z * 0.07, z * 0.84, z * 0.3, s * 0.11); }   // つや
     if (bi >= 0) { const o = g.own.get(N + bi); ctx.save(); ctx.translate(X(c), Y(c)); FX.bridge(ctx, s, 0, k === undefined ? '' : CHARS[k].path, clock); FX.bridge(ctx, s, 1, o === undefined ? '' : CHARS[o].path, clock); ctx.restore(); continue; }
     if (k === undefined && !g.done && left <= 5) { ctx.globalAlpha = 0.35 + 0.35 * Math.sin(clock * 7); ctx.fillStyle = '#ffe27a'; rr(x, y, z, z, s * 0.18); ctx.globalAlpha = 1; }   // のこりわずかになったら光って知らせる
     if (k !== undefined) {
       const t = Math.min(1, (clock - (g.glow.has(c) ? g.glow.get(c) : -9)) / 0.22), q = z * (0.6 + 0.4 * t + (FX.calm ? 0 : 0.2 * Math.sin(t * Math.PI)));
-      ctx.globalAlpha = 0.25 + 0.6 * t; ctx.fillStyle = CHARS[k].path; rr(X(c) - q / 2, Y(c) - q / 2, q, q, s * 0.18 * q / z); ctx.globalAlpha = 1;
+      ctx.globalAlpha = 0.25 + 0.6 * t; ctx.fillStyle = CHARS[k].path; rr(X(c) - q / 2, Y(c) - q / 2, q, q, s * 0.18 * q / z); ctx.globalAlpha = 0.22 * t; ctx.fillStyle = '#fff'; rr(x + z * 0.08, y + z * 0.07, z * 0.84, z * 0.3, s * 0.11); ctx.globalAlpha = 1;
     } else if (g.arrow[c] === undefined && g.goal[c] === undefined && g.apple[c] === undefined && !g.mate[c]) { ctx.fillStyle = '#5560b8'; circ(X(c), Y(c), s * 0.075); }
   }
   // ヒント
@@ -693,8 +703,20 @@ function drawBoard() {
     if (!g.done && !at && k === g.k) { ctx.strokeStyle = '#fff'; ctx.globalAlpha = 0.45 + 0.35 * Math.sin(clock * 5); ctx.lineWidth = s * 0.06; ctx.beginPath(); ctx.arc(X(h), Y(h), s * 0.47, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; }
     ctx.save(); ctx.translate(X(h) + (at ? s * 0.28 : 0), Y(h) + s * (at ? 0.46 : 0.4) - hop); ctx.scale(z, z); drawChar(CHARS[k], g.pid !== null && k === g.k ? Math.sin(clock * 14) * 1.6 : 0); ctx.restore();
   });
+  if (A === 0 && I === 0 && !g.done && g.pid === null && !Object.keys(me.st).length) { const w = g.paths.findIndex(p => p.length === 1); if (w >= 0) drawGuide(st.sol[w].slice(0, 5), CHARS[w].path); }
   ctx.restore();
   ctx.globalAlpha = 1;
+}
+// はじめての人へ：指でなぞる手本（最初の面で、まだ動かしていない間だけ）
+function drawGuide(cells, col) {
+  if (cells.length < 2) return; const s = cs, n = cells.length - 1, u = calm ? 0.6 : ((clock - g.born) % 2.6) / 2.6, k = Math.min(1, u / 0.72), e = k * k * (3 - 2 * k) * n, i = Math.min(n - 1, Math.floor(e)), f = e - i;
+  const x = PX(cells[i]) + (PX(cells[i + 1]) - PX(cells[i])) * f, y = PY(cells[i]) + (PY(cells[i + 1]) - PY(cells[i])) * f, a = u < 0.08 ? u / 0.08 : u > 0.86 ? Math.max(0, (1 - u) / 0.14) : 1;
+  ctx.save(); ctx.globalAlpha = 0.55 * a; ctx.strokeStyle = col; ctx.lineWidth = s * 0.14; ctx.lineCap = ctx.lineJoin = 'round'; ctx.setLineDash([s * 0.02, s * 0.28]);
+  ctx.beginPath(); ctx.moveTo(PX(cells[0]), PY(cells[0])); for (let j = 1; j <= i; j++) ctx.lineTo(PX(cells[j]), PY(cells[j])); ctx.lineTo(x, y); ctx.stroke(); ctx.setLineDash([]);
+  ctx.globalAlpha = a; ctx.translate(x + s * 0.1, y + s * 0.16); ctx.rotate(-0.32); const r = s * 0.12;
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1c2054'; ctx.lineWidth = s * 0.035; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(-r, r * 2.2); ctx.lineTo(-r, 0); ctx.arc(0, 0, r, Math.PI, 0); ctx.lineTo(r, r * 1.7); ctx.arc(r * 2, r * 2.1, r, Math.PI * 1.1, 0); ctx.lineTo(r * 3, r * 4); ctx.arc(r * 0.9, r * 4, r * 2.1, 0, Math.PI); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
 }
 
 let lastT = 0, lastDraw = 0, lastSave = 0;
@@ -743,25 +765,26 @@ function showTitle() {
   const chars = el('div', null, 'chars');
   CHARS.forEach(c => { const b = btn(null, 'ch' + (c.id === charId ? ' on' : ''), () => { charId = c.id; chars.childNodes.forEach((x, i) => x.classList.toggle('on', CHARS[i].id === charId)); AOSHOW.lead(CHARS.indexOf(c)); }); b.append(charPic(c), el('span', c.name)); chars.append(b); });
   const lab = el('label', 'なまえ', 'namebox'), inp = el('input'); inp.type = 'text'; inp.maxLength = 8; inp.autocomplete = 'off'; inp.placeholder = 'いれてね'; inp.value = name; lab.append(inp);
-  const again = el('p'); const note = () => { const n = inp.value.trim().slice(0, 8), p = P(n); again.textContent = p ? n + ' のつづき：' + Object.keys(p.st).length + '面' : '名前ごとに進み具合を分けて残します。'; }; inp.addEventListener('input', () => { inp.classList.remove('need'); note(); }); note();
+  const again = el('p'); const note = () => { const n = inp.value.trim().slice(0, 8), p = P(n); const pr = p ? AOTABI.prog('tewake', n) : null; again.textContent = p ? n + ' のつづき：' + Object.keys(p.st).length + '面' + (pr && pr.stamps ? '・' + AOTABI.rank(pr.stamps) : '') : '名前ごとに進み具合を分けて残します。'; }; inp.addEventListener('input', () => { inp.classList.remove('need'); note(); }); note();
   const go = () => {
     const n = inp.value.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 8);
     if (!n) { inp.classList.remove('need'); void inp.offsetWidth; inp.classList.add('need'); inp.focus(); return; }
     FULL.enter(); name = n; inp.blur(); ensurePlayer(n, charId); me = P(n); if (Object.keys(me.st).length) submit(); if (AOFILM.seen(FILM + 0)) showMap(); else film(FILM + 0, showMap);   // はじめての時は、開幕のムービーから
   };
   inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) go(); });
-  t.replaceChildren(h, el('p', '3人で手分けして、夜の遊園地に明かりをともそう'), chars, lab, again, row(btn('ランキング', 'sub', showRank), btn('ムービー', 'sub', () => AOFILM.menu({ game: 'tewake', open: filmOpen, play: film })), btn('あそぶ', 'main', go), btn('', 'sub bgm', () => setSound(soundMode() === 0 ? 1 : 0)), ...(TIP ? [btn('全画面', 'sub tip', showGuide)] : FULL.can && !HOME ? [btn('', 'sub full', FULL.toggle)] : []), el('span', 'ver.' + VER, 'ver')), AORINGO.links('tewake'));
+  t.replaceChildren(h, el('p', '夢の国の遊園地に、3人で明かりをともそう'), chars, lab, again, row(btn('ランキング', 'sub', showRank), btn('ムービー', 'sub', () => AOFILM.menu({ game: 'tewake', open: filmOpen, play: film })), btn('あそぶ', 'main', go), btn('旅の手帳', 'sub', showBook), btn('', 'sub bgm', () => setSound(soundMode() === 0 ? 1 : 0)), ...(TIP ? [btn('全画面', 'sub tip', showGuide)] : FULL.can && !HOME ? [btn('', 'sub full', FULL.toggle)] : []), el('span', 'ver.' + VER, 'ver')), AORINGO.links('tewake'));
   show('title'); FULL.label(); resize(); showOn(); if (!opened) opening();
 }
 function showMap() {
   const tt = totals(), bar = $('mapbar');
-  bar.replaceChildren(btn('はじめ', 'sub', showTitle), el('div', name, 'grow'), el('span', '★' + tt.stars, 'gold'), btn(null, 'sub mute', () => {}), btn('順位', 'sub', showRank));
+  const who = btn(null, 'grow tb-who', showBook); who.append(el('span', name), el('i', AOTABI.rank(stampN()))); who.setAttribute('aria-label', name + '　称号 ' + AOTABI.rank(stampN()) + '　旅の手帳をひらく');
+  bar.replaceChildren(btn('はじめ', 'sub', showTitle), who, el('span', '★' + tt.stars, 'gold'), btn(null, 'sub mute', () => {}), btn('順位', 'sub', showRank));
   const box = $('areas'); let target = null;
   box.replaceChildren(...AREAS.map((ar, a) => {
     const open = isOpen(a), d = el('div', null, 'area' + (open ? '' : ' lock')), hd = el('div', null, 'head'), tx = el('div');
-    tx.append(el('h2', (a + 1) + '　' + ar.name), el('p', open ? ar.tip : '「' + AREAS[a - 1].name + '」を' + OPEN_AT + '面' + (OPEN_ALL[a] ? '解くか、全部で' + OPEN_ALL[a] + '面' : '') + '解くと開きます'));
+    tx.append(el('h2', (a + 1) + '　' + ar.name), el('p', open ? ar.tip : '「' + AREAS[a - 1].name + '」駅を' + OPEN_AT + '面' + (OPEN_ALL[a] ? '解くか、全部で' + OPEN_ALL[a] + '面' : '') + '解くと開きます'));
     if (OPEN_ALL[a] && !cleared(a)) tx.firstChild.append(el('small', '新しいしかけ', 'new'));
-    if (open) tx.append(el('p', '点灯 ' + cleared(a) + '/' + STAGES[a].length + '　★' + starsIn(a) + '/' + STAGES[a].length * 3, 'gold'));
+    if (open) { tx.append(el('p', '点灯 ' + cleared(a) + '/' + STAGES[a].length + '　★' + starsIn(a) + '/' + STAGES[a].length * 3, 'gold')); const sl = el('div', null, 'tb-slots'); stampsOf(a).forEach((got, b) => sl.append(AOTABI.stamp(a, b, got, 34))); tx.append(sl); }
     const nx = STAGES[a].findIndex((_, i) => !me.st[key(a, i)]);
     let cur = a === me.last[0] ? setOf(me.last[1]) : setOf(Math.max(0, nx)); if (a === me.last[0] && clearedIn(a, cur) === SET && nx >= 0) cur = setOf(nx);   // 最初に見せる組：遊んでいた組（全部解けていたら、次の面がある組）
     const pic = () => { const p = picture(120, 80, '', () => drawRide(a, litSet(a, cur), 0)); if (hd.firstChild && hd.firstChild !== tx) hd.firstChild.replaceWith(p); else hd.prepend(p); };
@@ -780,7 +803,13 @@ function showMap() {
     return d;
   }));
   show('map');
+  // 路線図：列車は、いま見ている駅まで走る。駅を押すと、その駅のところまで動く
+  if (tabi) tabi.el.remove(); let pin = null; const free = () => { pin = null; };
+  tabi = AOTABI.strip({ list: () => AREAS.map((_, a) => ({ open: isOpen(a), st: stampsOf(a) })), cur: me.last[0], pick: a => { const d = box.children[a]; if (!d) return; initAudio(); if (a !== tabi.cur) { tone(784, 0.14, 0.1); tone(1047, 0.22, 0.09, 0.11); } pin = a; tabi.set(a); box.scrollTo({ top: Math.max(0, d.offsetTop - box.offsetTop - 8), behavior: AOTABI.calm ? 'auto' : 'smooth' }); } });
+  box.before(tabi.el); box.onpointerdown = box.onwheel = box.ontouchstart = free;
+  box.onscroll = () => { if (pin !== null) return; if (box.scrollTop + box.clientHeight >= box.scrollHeight - 4 && box.scrollTop > 0) { tabi.set(AREAS.length - 1); return; } const line = box.scrollTop + box.offsetTop + box.clientHeight * 0.3; let k = 0; [...box.children].forEach((d, a) => { if (d.offsetTop <= line) k = a; }); tabi.set(k); };
   if (target) box.scrollTop = Math.max(0, target.offsetTop - box.offsetTop - 8);
+  if (!save.tabi) { save.tabi = 1; persist(); openModal('tabi', ...AOTABI.intro(), row(btn('出発！', 'main', closeModal))); }   // はじめて地図を開いた時：旅のしおり
 }
 
 // ---------- 家族の順位表 ----------
